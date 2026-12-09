@@ -1,0 +1,53 @@
+name: Fitness HW6
+
+on:
+  push:
+    branches: [feat/hw6]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fitness-production
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: fitness-deployment
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: fitness-deployment/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+  deploy:
+    if: github.ref == 'refs/heads/feat/hw6'
+    needs: test
+    runs-on: [self-hosted, Linux, X64, fitness-railway]
+    environment: production
+    timeout-minutes: 25
+    env:
+      ENV_FILE: /etc/fitness/.env
+      PUBLIC_URL: ${{ vars.FITNESS_PUBLIC_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check deployment configuration
+        run: |
+          test -r "$ENV_FILE"
+          test -n "$PUBLIC_URL"
+      - name: Deploy this commit
+        run: sh deployment/deploy.sh
+      - name: Verify the public API
+        run: |
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 10 "${PUBLIC_URL%/}/health" |
+            node -e 'const r=JSON.parse(require("node:fs").readFileSync(0,"utf8")); if(r.status!=="ok" || r.service!=="api-gateway") process.exit(1);'
